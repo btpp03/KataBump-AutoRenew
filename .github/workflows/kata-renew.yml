@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: "30 2 * * *"
 
+# 仓库默认 GITHUB_TOKEN 是 read-only，time.txt 那步 push 会 403。
+# 这里显式给本 workflow 提权到 contents:write，修掉 403。
+permissions:
+  contents: write
+
 jobs:
   pre-check:
     runs-on: ubuntu-latest
@@ -23,14 +28,11 @@ jobs:
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "manual trigger -> run"
           else
-            DAYS=$(( $(date -u +%s) / 86400 ))
-            if [ $(( DAYS % 4 )) -eq 0 ]; then
-              echo "should_run=true" >> "$GITHUB_OUTPUT"
-              echo "in 4-day cycle -> run"
-            else
-              echo "should_run=false" >> "$GITHUB_OUTPUT"
-              echo "skip: day remainder $(( DAYS % 4 ))"
-            fi
+            # 每天跑，实际是否续期由脚本按真实到期日 (days_diff) 判断，
+            # 不再用 day%4 固定日历门控（之前因 4 天周期与到期日失配，
+            # 到期日落在两个周期日之间，账号在空档期被删）。
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "daily run -> let script decide by real expiry"
           fi
 
   renew:

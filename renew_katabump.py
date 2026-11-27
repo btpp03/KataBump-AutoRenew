@@ -370,8 +370,22 @@ class KataBumpRenew:
 
         # 进入服务器详情
         logger.info(f"🎯 {self.masked} 进入服务器页...")
-        manage_btn = WebDriverWait(self.driver, 30).until(
-            EC.element_to_be_clickable((By.XPATH, "//a[contains(text(), 'See')]")))
+        try:
+            manage_btn = WebDriverWait(self.driver, 30).until(
+                EC.element_to_be_clickable((By.XPATH, "//a[contains(text(), 'See')]")))
+        except TimeoutException:
+            # 0 服务器时没有 'See' 按钮 —— 优雅报清楚，不要让浏览器硬崩
+            try:
+                body = self.driver.find_element(By.TAG_NAME, "body").text
+            except Exception:
+                body = ""
+            if "0 Servers" in body.replace("\n", " ") or "0\nServers" in body or not any(
+                    "See" in (a.text or "") for a in self.driver.find_elements(By.TAG_NAME, "a")):
+                self.driver.save_screenshot(f"debug-noserver-{self.user.split('@')[0]}.png")
+                raise Exception(
+                    f"{self.masked} 未找到任何服务器 (0 Servers) — 免费服务器可能已过期/被删除，"
+                    f"请手动登录 dashboard.katabump.com 确认或重新开通")
+            raise Exception(f"{self.masked} 等待 'See' 按钮超时 (30s)，页面状态异常")
         self.driver.execute_script("arguments[0].scrollIntoView({block:'center'});", manage_btn)
         sleep_ms(1000 + random.random() * 1000)
         self.driver.execute_script("arguments[0].click();", manage_btn)
@@ -398,7 +412,9 @@ class KataBumpRenew:
 
             if expiry_date:
                 days_diff = (expiry_date - today).days
-                if days_diff > 1:
+                # 剩余 <=2 天就续：配合每天跑一次，永远在到期前完成续期，
+                # 不会因为日历门控失配而漏掉到期日
+                if days_diff > 2:
                     notice = f"⏰ {self.masked}\n📅 未到续期日: {expiry_text}\n🔄 剩余 {days_diff} 天"
                     logger.info(f"ℹ️ {notice}")
                     return True, notice
