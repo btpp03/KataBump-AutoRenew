@@ -400,8 +400,9 @@ class KataBumpRenew:
             expiry_text = expiry_el.text.strip()
             logger.info(f"⌛ {self.masked} 到期: {expiry_text}")
 
-            tz_hkt = timezone(timedelta(hours=8))
-            today = datetime.now(tz_hkt).date()
+            # 站点按 UTC 日界计算续期窗口，这里必须用 UTC 日期，
+            # 否则在北京时间 0-8 点会“提前一天”去点 Renew，被站点拒绝。
+            today = datetime.now(timezone.utc).date()
             expiry_date = None
             for fmt in ["%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y", "%d/%m/%Y"]:
                 try:
@@ -412,9 +413,9 @@ class KataBumpRenew:
 
             if expiry_date:
                 days_diff = (expiry_date - today).days
-                # 剩余 <=2 天就续：配合每天跑一次，永远在到期前完成续期，
-                # 不会因为日历门控失配而漏掉到期日
-                if days_diff > 2:
+                # 站点只允许“到期前一天”起续期（expiry=14 日 → 13 日可续）。
+                # 每天跑一次，days_diff==1 时动手，既不早退也不漏。
+                if days_diff > 1:
                     notice = f"⏰ {self.masked}\n📅 未到续期日: {expiry_text}\n🔄 剩余 {days_diff} 天"
                     logger.info(f"ℹ️ {notice}")
                     return True, notice
@@ -457,6 +458,11 @@ class KataBumpRenew:
             alerts = self.driver.find_elements(By.CSS_SELECTOR, ".alert-danger")
             if alerts and alerts[0].is_displayed():
                 msg = alerts[0].text.strip().replace('×', '')
+                # 还没到站点窗口：不算失败，安静跳过，避免 TG 失败噪音
+                if "can't renew" in msg.lower() or "can’t renew" in msg.lower():
+                    notice = f"⏰ {self.masked}\n未到站点续期窗口: {msg}"
+                    logger.info(f"ℹ️ {notice}")
+                    return True, notice
                 return False, f"⚠️ {self.masked}\n续期失败: {msg}"
 
             final_el = self.driver.find_element(
@@ -590,4 +596,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
