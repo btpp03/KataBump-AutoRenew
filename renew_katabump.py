@@ -39,10 +39,11 @@ logger = logging.getLogger(__name__)
 
 def setup_hy2_proxy():
     """Start sing-box tunnel for HY2_PROXY_URL → socks5://127.0.0.1:10900.
+    Supports hysteria2:// and socks5://user:pass@host:port (also socks://).
     Returns the proxy string (or '' if not used/failed)."""
-    import subprocess, tempfile, time as _time, json as _json, re as _re, urllib.parse as _up
-    hy2 = os.getenv('HY2_PROXY_URL', '')
-    if not hy2.startswith('hysteria2://'):
+    import subprocess, tempfile, time as _time, json as _json, urllib.parse as _up
+    raw = os.getenv('HY2_PROXY_URL', '')
+    if not (raw.startswith('hysteria2://') or raw.startswith('socks5://') or raw.startswith('socks://')):
         return ''
     _cwd = os.getcwd()
     _sb = os.path.join(_cwd, 'sing-box')
@@ -51,33 +52,42 @@ def setup_hy2_proxy():
     if not _sb:
         logger.warning("⚠️ 未找到 sing-box 二进制，回退直连")
         return ''
-    m = _re.match(r'hysteria2://([^@]+)@([^:]+):(\d+)\?([^#]*)', hy2)
-    if not m:
-        logger.warning("⚠️ HY2_URL 格式无法解析，回退直连")
-        return ''
-    pw, srv, port, qs = m.group(1), m.group(2), int(m.group(3)), m.group(4)
-    qd = dict(_up.parse_qsl(qs))
-    peer = qd.get('peer', 'www.bing.com')
-    cfg = {'log': {'level': 'warn'},
-           'inbounds': [{'type': 'socks', 'listen': '127.0.0.1', 'listen_port': 10900}],
-           'outbounds': [{'type': 'hysteria2', 'server': srv, 'server_port': port,
-                          'password': pw, 'tls': {'enabled': True, 'server_name': peer,
-                                                 'insecure': True}}]}
-    _cf = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False)
-    _json.dump(cfg, _cf); _cf.close()
     try:
+        if raw.startswith('hysteria2://'):
+            u = _up.urlparse(raw)
+            pw = _up.unquote(u.username or '')
+            srv, port = u.hostname, u.port or 443
+            qd = dict(_up.parse_qsl(u.query))
+            peer = qd.get('peer', 'www.bing.com')
+            outbound = {'type': 'hysteria2', 'server': srv, 'server_port': int(port),
+                        'password': pw, 'tls': {'enabled': True, 'server_name': peer,
+                                                'insecure': True}}
+        else:
+            u = _up.urlparse(raw.replace('socks://', 'socks5://', 1))
+            srv, port = u.hostname, u.port or 1080
+            outbound = {'type': 'socks', 'tag': 'proxy', 'server': srv, 'server_port': int(port),
+                        'version': '5'}
+            if u.username:
+                outbound['username'] = _up.unquote(u.username)
+                outbound['password'] = _up.unquote(u.password or '')
+        cfg = {'log': {'level': 'warn'},
+               'inbounds': [{'type': 'socks', 'listen': '127.0.0.1', 'listen_port': 10900}],
+               'outbounds': [outbound]}
+        _cf = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False)
+        _json.dump(cfg, _cf); _cf.close()
         subprocess.Popen([_sb, 'run', '-c', _cf.name],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _time.sleep(3)
         _ok = subprocess.run(['curl', '-s', '--max-time', '5', '-x', 'socks5://127.0.0.1:10900',
                               'https://api.ipify.org'], capture_output=True, text=True)
         if _ok.returncode == 0 and _ok.stdout.strip():
-            logger.info(f"🛡️ HY2 代理已启动 → socks5://127.0.0.1:10900 (exit ip: {_ok.stdout.strip()})")
+            kind = 'HY2' if raw.startswith('hysteria2://') else 'SOCKS5'
+            logger.info(f"🛡️ {kind} 代理已启动 → socks5://127.0.0.1:10900 (exit ip: {_ok.stdout.strip()})")
             return 'socks5://127.0.0.1:10900'
         else:
-            logger.warning("⚠️ HY2 启动但代理不可用，回退直连")
+            logger.warning("⚠️ 代理启动但不可用，回退直连")
     except Exception as e:
-        logger.warning(f"HY2 启动失败，回退直连: {e}")
+        logger.warning(f"代理启动失败，回退直连: {e}")
     return ''
 
 # ===================== 工具 =====================
@@ -112,6 +122,13 @@ REPO_NAME = os.getenv('GITHUB_REPOSITORY', 'btpp03/KataBump-AutoRenew')
 
 def _proxy_label():
     hy2 = os.getenv('HY2_PROXY_URL', '')
+    if hy2.startswith('socks5://') or hy2.startswith('socks://'):
+        try:
+            import urllib.parse as _up
+            u = _up.urlparse(hy2.replace('socks://', 'socks5://', 1))
+            return f"🛡️ 代理: SOCKS5 ({u.hostname})"
+        except Exception:
+            return "🛡️ 代理: SOCKS5"
     if hy2.startswith('hysteria2://'):
         # show exit ip hint from host part
         try:
