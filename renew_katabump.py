@@ -120,24 +120,36 @@ def mask_email(email):
 # ===================== TG 通知 =====================
 REPO_NAME = os.getenv('GITHUB_REPOSITORY', 'btpp03/KataBump-AutoRenew')
 
+def _mask_host(host):
+    """通知里不暴露完整代理地址：IPv4 只留前两段，域名只留首段和 TLD。"""
+    host = (host or "").strip()
+    if not host:
+        return "***"
+    parts = host.split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return f"{parts[0]}.{parts[1]}.*.*"
+    if len(parts) > 2:
+        return f"{parts[0]}.***.{parts[-1]}"
+    return host[:2] + "***"
+
+
 def _proxy_label():
     hy2 = os.getenv('HY2_PROXY_URL', '')
     if hy2.startswith('socks5://') or hy2.startswith('socks://'):
         try:
             import urllib.parse as _up
             u = _up.urlparse(hy2.replace('socks://', 'socks5://', 1))
-            return f"🛡️ 代理: SOCKS5 ({u.hostname})"
+            return f"🛡️ 代理: SOCKS5 ({_mask_host(u.hostname)})"
         except Exception:
             return "🛡️ 代理: SOCKS5"
     if hy2.startswith('hysteria2://'):
-        # show exit ip hint from host part
         try:
             host = hy2.split('@')[1].split('?')[0].split(':')[0]
-            return f"🛡️ 代理: HY2 住宅 ({host})"
+            return f"🛡️ 代理: HY2 住宅 ({_mask_host(host)})"
         except Exception:
             return "🛡️ 代理: HY2 住宅"
     if PROXY_SERVER:
-        return f"🛡️ 代理: {PROXY_SERVER}"
+        return f"🛡️ 代理: {_mask_host(PROXY_SERVER)}"
     return "🛡️ 代理: 直连 (无)"
 
 def send_tg(text, photo_path=None):
